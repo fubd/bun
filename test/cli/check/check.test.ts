@@ -30069,6 +30069,141 @@ export class Z extends C30 { m() { return new P(); } }
       expect(exitCode).toBe(1);
     });
 
+    // `resolveNewExpression` reports where it resolves the `new`. Base types that are in progress are empty.
+    test("a `new` of a protected constructor that is resolved while the base types of its class are", async () => {
+      using dir = project({
+        "a.ts": `class P { protected constructor() {} x = 1; }
+class B<T> extends P { t!: T; }
+// The base types of D are in progress where the type argument asks for the type of the member.
+class D1 extends B<typeof D1.x> {
+  static x = [new P()];
+}
+class D2 extends B<ReturnType<D2["m"]>> {
+  m() { return [new P(1)]; }
+  n() { return new P(); }
+}
+// Where no base types are in progress, the constructor is accessible.
+class D3 extends B<number> {
+  m() { return [new P(1)]; }
+}
+abstract class A { protected constructor() {} }
+class C<T> extends A { t!: T; }
+class D4 extends C<typeof D4.x> {
+  static x = [new A()];
+  static y = [new A()];
+}
+export { D1, D2, D3, D4 };
+`,
+        "b.ts": `class P { protected constructor() {} p = 1; }
+class B<T> extends P { t!: T; k!: typeof P; }
+// The callee has the error type here.
+class D extends B<typeof D.x> {
+  static x = [new (null! as D).k()];
+}
+export { D };
+`,
+        "c.ts": `import { E } from "./d";
+declare const e: E;
+export const w: string = e.m();
+`,
+        "d.ts": `export class P { protected constructor() {} x = 1; }
+export class B<T> extends P { t!: T; }
+export class E extends B<ReturnType<E["m"]>> {
+  m() { return [new P()]; }
+}
+`,
+      });
+      const { stdout, exitCode } = await check(dir);
+      expect(stdout).toMatchInlineSnapshot(`
+        "a.ts(4,7): error TS2310: Type 'D1' recursively references itself as a base type.
+        a.ts(5,10): error TS7022: 'x' implicitly has type 'any' because it does not have a type annotation and is referenced directly or indirectly in its own initializer.
+        a.ts(5,15): error TS2674: Constructor of class 'P' is protected and only accessible within the class declaration.
+        a.ts(7,7): error TS2310: Type 'D2' recursively references itself as a base type.
+        a.ts(8,3): error TS7023: 'm' implicitly has return type 'any' because it does not have a return type annotation and is referenced directly or indirectly in one of its return expressions.
+        a.ts(8,17): error TS2674: Constructor of class 'P' is protected and only accessible within the class declaration.
+        a.ts(8,23): error TS2554: Expected 0 arguments, but got 1.
+        a.ts(13,23): error TS2554: Expected 0 arguments, but got 1.
+        a.ts(17,7): error TS2310: Type 'D4' recursively references itself as a base type.
+        a.ts(18,10): error TS7022: 'x' implicitly has type 'any' because it does not have a type annotation and is referenced directly or indirectly in its own initializer.
+        a.ts(18,15): error TS2511: Cannot create an instance of an abstract class.
+        a.ts(18,15): error TS2674: Constructor of class 'A' is protected and only accessible within the class declaration.
+        a.ts(19,15): error TS2511: Cannot create an instance of an abstract class.
+        b.ts(4,7): error TS2310: Type 'D' recursively references itself as a base type.
+        b.ts(5,10): error TS7022: 'x' implicitly has type 'any' because it does not have a type annotation and is referenced directly or indirectly in its own initializer.
+        b.ts(5,32): error TS2339: Property 'k' does not exist on type 'D'.
+        d.ts(3,14): error TS2310: Type 'E' recursively references itself as a base type.
+        d.ts(4,3): error TS7023: 'm' implicitly has return type 'any' because it does not have a return type annotation and is referenced directly or indirectly in one of its return expressions.
+        d.ts(4,17): error TS2674: Constructor of class 'P' is protected and only accessible within the class declaration."
+      `);
+      expect(exitCode).toBe(1);
+    });
+
+    // `resolveErrorCall` checks the arguments at once: `getCandidateForOverloadFailure` doesn't defer the `new`.
+    test("the arguments of a `new` of a class that can't be constructed are checked where they are", async () => {
+      using dir = project({
+        "a.ts": `class P { protected constructor(f: (x: number) => void) {} }
+abstract class A { constructor(f: (x: number) => void) {} }
+declare const more: boolean;
+export function f() {
+  new P(x => x.toFixed());
+  new A(x => x.toFixed());
+  let p = P;
+  while (more) {
+    new p(x => x.toFixed());
+    p = P;
+  }
+}
+export class D extends P {
+  constructor() { super(x => x.toFixed()); }
+  static make() { return new P(x => x.toFixed()); }
+}
+`,
+        "b.ts": `declare function pick<T>(f: (x: T) => T, x: T): T;
+declare function pick<T, U>(f: (x: T) => U, x: U): U;
+declare function pick<A, B, C>(f: (a: number) => A, b: B, g: (p: A, q: B) => C): C;
+class P { protected constructor(f: unknown) {} }
+declare function two(a: unknown, b: unknown): void; new P(two(f9(1)));
+const f0 = (a: number) => pick(f1, f10(a), (p, q) => [p, q]);
+const f1 = (a: number) => pick(f4, f11(a), (p, q) => [p, q]);
+const f2 = (a: number) => pick(f2, f4(a), (p, q) => [p, q]);
+const f3 = (a: number) => pick(f0, f1(a), (p, q) => [p, q]);
+const f4 = (a: number) => pick(f10, f8(a), (p, q) => [p, q]);
+const f5 = (a: number) => pick(f10, f7(a), (p, q) => [p, q]);
+const f6 = (a: number) => pick(f5, f1(a), (p, q) => [p, q]);
+const f7 = (a: number) => pick(f8, f8(a), (p, q) => [p, q]);
+const f8 = (a: number) => pick(f3, f11(a), (p, q) => [p, q]);
+const f9 = (a: number) => pick(f1, f5(a), (p, q) => [p, q]);
+const f10 = (a: number) => pick(f11, f0(a), (p, q) => [p, q]);
+const f11 = (a: number) => pick(f9, f10(a), (p, q) => [p, q]);
+
+export {};
+`,
+      });
+      const { stdout, exitCode } = await check(dir);
+      expect(stdout).toMatchInlineSnapshot(`
+        "a.ts(5,3): error TS2674: Constructor of class 'P' is protected and only accessible within the class declaration.
+        a.ts(5,9): error TS7006: Parameter 'x' implicitly has an 'any' type.
+        a.ts(6,3): error TS2511: Cannot create an instance of an abstract class.
+        a.ts(6,9): error TS7006: Parameter 'x' implicitly has an 'any' type.
+        a.ts(9,5): error TS2674: Constructor of class 'P' is protected and only accessible within the class declaration.
+        a.ts(9,11): error TS7006: Parameter 'x' implicitly has an 'any' type.
+        b.ts(5,53): error TS2674: Constructor of class 'P' is protected and only accessible within the class declaration.
+        b.ts(5,59): error TS2554: Expected 2 arguments, but got 1.
+        b.ts(5,63): error TS2448: Block-scoped variable 'f9' used before its declaration.
+        b.ts(5,63): error TS2454: Variable 'f9' is used before being assigned.
+        b.ts(6,7): error TS7023: 'f0' implicitly has return type 'any' because it does not have a return type annotation and is referenced directly or indirectly in one of its return expressions.
+        b.ts(7,7): error TS7023: 'f1' implicitly has return type 'any' because it does not have a return type annotation and is referenced directly or indirectly in one of its return expressions.
+        b.ts(8,7): error TS7023: 'f2' implicitly has return type 'any' because it does not have a return type annotation and is referenced directly or indirectly in one of its return expressions.
+        b.ts(9,7): error TS7023: 'f3' implicitly has return type 'any' because it does not have a return type annotation and is referenced directly or indirectly in one of its return expressions.
+        b.ts(10,7): error TS7023: 'f4' implicitly has return type 'any' because it does not have a return type annotation and is referenced directly or indirectly in one of its return expressions.
+        b.ts(14,7): error TS7023: 'f8' implicitly has return type 'any' because it does not have a return type annotation and is referenced directly or indirectly in one of its return expressions.
+        b.ts(15,7): error TS7023: 'f9' implicitly has return type 'any' because it does not have a return type annotation and is referenced directly or indirectly in one of its return expressions.
+        b.ts(16,7): error TS7023: 'f10' implicitly has return type 'any' because it does not have a return type annotation and is referenced directly or indirectly in one of its return expressions.
+        b.ts(17,7): error TS7023: 'f11' implicitly has return type 'any' because it does not have a return type annotation and is referenced directly or indirectly in one of its return expressions."
+      `);
+      expect(exitCode).toBe(1);
+    });
+
     test("reports TS2540 on a write to an export defined with `Object.defineProperty`", async () => {
       using dir = project({
         "tsconfig.json": `{"compilerOptions": {"strict": true, "noEmit": true, "target": "esnext", "module": "esnext", "moduleResolution": "bundler", "lib": ["esnext"], "types": [], "skipLibCheck": true, "allowJs": true, "checkJs": true}}`,

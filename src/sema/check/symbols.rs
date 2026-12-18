@@ -1,6 +1,7 @@
 //! The types of named values (variables, parameters, functions, classes, imports) and the return
 //! types of functions.
 
+use super::call::is_deferred_by_overload_failure;
 use super::context::{IncludePatternInType, ReportErrors};
 use super::errors_operators::check_yield_result;
 use super::mapped::AccessNode;
@@ -7301,7 +7302,8 @@ impl<'p, 's> Checker<'p, 's> {
         }
         for (file, start, once) in std::mem::take(&mut self.lost_callbacks) {
             if !matches!(once, sink::CheckedOnce::UnlessCallFails(call)
-                if self.p.call_diagnostics.get_ref(&self.task, &(file, call)).is_some())
+                if (self.p.call_diagnostics.get_ref(&self.task, &(file, call)))
+                    .is_some_and(|reported| is_deferred_by_overload_failure(reported)))
             {
                 self.note_error_met_in_later_file(file, start, true);
             }

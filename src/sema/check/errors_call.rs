@@ -245,31 +245,6 @@ impl Checker<'_, '_> {
             return;
         }
         if !construct_sigs.is_empty() {
-            if let Some((modifiers, class)) = self.constructor_accessibility_error(
-                file,
-                e,
-                &construct_sigs,
-                Flags::PRIVATE | Flags::PROTECTED,
-            ) {
-                let node_start = self.start_inside_parentheses(file, e);
-                let end = self.end_inside_parentheses(file, e);
-                let declaring = self.declared_type(class);
-                for (modifier, code) in [(Flags::PRIVATE, 2673), (Flags::PROTECTED, 2674)] {
-                    if modifiers.contains(modifier) {
-                        self.error_at((file, node_start, end), code, &[sink::Arg::Type(declaring)]);
-                    }
-                }
-                return;
-            }
-            if self.has_abstract_construct_signature(reduced) {
-                let node_start = self.start_inside_parentheses(file, e);
-                self.error_at(
-                    (file, node_start, self.end_inside_parentheses(file, e)),
-                    2511,
-                    &[],
-                );
-                return;
-            }
             self.report_call_resolution(file, e);
             return;
         }
@@ -683,6 +658,42 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// `resolveNewExpression`: reports 2673 and 2674 if a constructor among `sigs`, the construct signatures of
+    /// `callee`, isn't accessible at the `new` expression `e`, or else 2511 if one of them is abstract. Returns true if
+    /// it did: the resolution ends in `resolveErrorCall`.
+    pub(super) fn report_class_not_constructible(
+        &mut self,
+        file: FileId,
+        e: ExprId,
+        callee: TypeId,
+        sigs: &[SigId],
+    ) -> bool {
+        let mask = Flags::PRIVATE | Flags::PROTECTED;
+        let not_accessible = self.constructor_accessibility_error(file, e, sigs, mask);
+        if not_accessible.is_none() && !self.has_abstract_construct_signature(callee) {
+            return false;
+        }
+        let since = self.reported.len();
+        let start = self.start_inside_parentheses(file, e);
+        let at = (file, start, self.end_inside_parentheses(file, e));
+        match not_accessible {
+            Some((modifiers, class)) => {
+                let declaring = self.declared_type(class);
+                for (modifier, code) in [(Flags::PRIVATE, 2673), (Flags::PROTECTED, 2674)] {
+                    if modifiers.contains(modifier) {
+                        self.error_at(at, code, &[sink::Arg::Type(declaring)]);
+                    }
+                }
+            }
+            None => _ = self.error_at(at, 2511, &[]),
+        }
+        let reported = self.take_reported_from(since);
+        if !reported.is_empty() {
+            (self.call_resolution_errors.get_or_insert_default()).extend(reported);
+        }
+        true
+    }
+
     /// `getConstructorAccessibilityError`. Returns the accessibility modifiers in `mask`, each of which is an error, of
     /// the first of `sigs` whose constructor isn't accessible at `e`, and the class that declares it.
     pub(super) fn constructor_accessibility_error(
@@ -870,7 +881,7 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// The errors `resolveCall` reported for the call `e` in its final resolution.
+    /// The errors `resolveCall` or `resolveNewExpression` reported for the call `e` in its final resolution.
     pub(super) fn report_call_resolution(&mut self, file: FileId, e: ExprId) {
         if let Some(reported) = self.p.call_diagnostics.get_ref(&self.task, &(file, e)) {
             self.reported.extend_from_slice(reported);

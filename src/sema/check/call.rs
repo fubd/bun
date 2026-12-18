@@ -209,6 +209,14 @@ pub(super) struct InstantiationExpressionInError {
     is_reached_again: bool,
 }
 
+/// True if `getCandidateForOverloadFailure` deferred the call whose resolution reported `errors`. `resolveNewExpression`
+/// doesn't get that far for a class that can't be constructed.
+pub(super) fn is_deferred_by_overload_failure(errors: &[Reported]) -> bool {
+    !errors
+        .iter()
+        .any(|it| matches!(it.code, 2511 | 2673 | 2674))
+}
+
 /// True if the query that was at `position` on `Checker::stack` with the serial number `serial` is still there.
 fn is_in_progress_still(frames: &[QueryFrame], (position, serial): (usize, u64)) -> bool {
     (frames.get(position)).is_some_and(|frame| frame.serial == serial)
@@ -799,8 +807,9 @@ impl<'p, 's> Checker<'p, 's> {
         call: ExprId,
         reported: Vec<Reported>,
     ) {
+        let is_deferred = is_deferred_by_overload_failure(&reported);
         self.reported.extend(reported);
-        if let Some(check) = self.check_in_flow_loop {
+        if is_deferred && let Some(check) = self.check_in_flow_loop {
             let deferred = Query::ExprInFlowLoop(file, call);
             self.checked_in_flow_loop.insert(deferred, (0, check.work));
         }
@@ -1525,15 +1534,7 @@ impl<'p, 's> Checker<'p, 's> {
         // A class that may not be constructed from here is an error.
         if kind == SignatureKind::Construct
             && !sigs.is_empty()
-            && (self
-                .constructor_accessibility_error(
-                    file,
-                    call,
-                    &sigs,
-                    Flags::PRIVATE | Flags::PROTECTED,
-                )
-                .is_some()
-                || self.has_abstract_construct_signature(callee))
+            && self.report_class_not_constructible(file, call, callee, &sigs)
         {
             return self.resolve_error_call(file, data.args);
         }

@@ -5,6 +5,7 @@
 //! the same order and returns at the same points. So every query is first made at the point where
 //! TypeScript makes it, and a result that depends on what's in progress comes out the same.
 
+use super::call::is_deferred_by_overload_failure;
 use super::errors_operators::{
     check_grammar_rest_element, check_instance_of_expression, check_satisfies,
     check_tagged_template, check_template_spans, check_yield_result,
@@ -317,8 +318,12 @@ impl<'s> Checker<'_, 's> {
         // With another number of arguments or type arguments, `resolveCall` doesn't check any of them.
         let is_of_arity = |code: u32| matches!(code, 2554..=2558 | 2575 | 2743);
         hir[c].callee != e
-            && (self.p.call_diagnostics.get_ref(&self.task, &(file, call)))
-                .is_some_and(|reported| !reported.iter().any(|it| is_of_arity(it.code)))
+            && (self.p.call_diagnostics.get_ref(&self.task, &(file, call))).is_some_and(
+                |reported| {
+                    is_deferred_by_overload_failure(reported)
+                        && !reported.iter().any(|it| is_of_arity(it.code))
+                },
+            )
             && self.is_context_sensitive(file, e)
             && self.context_checked_under_taint(file, func).is_none()
             && (self.p.context_checked.get(&self.task, &(file, func))).is_none()
@@ -2229,7 +2234,7 @@ impl<'s> Checker<'_, 's> {
                 // `getCandidateForOverloadFailure` begins with `checkNodeDeferred(node)`.
                 if (self.p.call_diagnostics)
                     .get_ref(&self.task, &(file, e))
-                    .is_some()
+                    .is_some_and(|reported| is_deferred_by_overload_failure(reported))
                     || self.is_checking_in_flow_loop
                         && (self.checked_in_flow_loop).contains_key(&Query::ExprInFlowLoop(file, e))
                 {

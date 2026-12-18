@@ -656,7 +656,7 @@ pub struct Program<'s> {
     /// `getEffectiveFirstArgumentForJsxSignature` of the signature a JSX element is resolved to,
     /// keyed by the element.
     jsx_attributes_types: ByNode<(FileId, JsxId), TypeId, FileLocal, &'s Session>,
-    /// The diagnostics `resolveCall` reported for a call at its final resolution, with their
+    /// The diagnostics `resolveCall` or `resolveNewExpression` reported for a call at its final resolution, with their
     /// related information.
     call_diagnostics:
         ByNodeIndirect<(FileId, ExprId), Vec<Reported>, buffered!(call_diagnostics), &'s Session>,
@@ -3170,8 +3170,8 @@ pub struct Checker<'p, 's> {
     /// `reparseTopLevelAwait`: the statements of that file that end up in an await context. Sorted.
     /// Computed on first use.
     reparsed_for_await: Option<Vec<StmtId>>,
-    /// The diagnostics `resolveCall` has just reported. `resolved_signature` takes them, and stores
-    /// them only together with the entry of `calls`.
+    /// The diagnostics `resolveCall` or `resolveNewExpression` has just reported. `resolved_signature` takes them, and
+    /// stores them only together with the entry of `calls`.
     call_resolution_errors: Option<Vec<Reported>>,
     decorators_in_progress: Vec<decorators::DecoratorInProgress>,
     decorator_signatures_in_progress: Vec<(FileId, DecoratorOwner)>,
