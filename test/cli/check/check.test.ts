@@ -29843,6 +29843,232 @@ export class Q extends N {}
       expect(exitCode).toBe(1);
     });
 
+    // `getTypeOfNode` of a class expression is its constructor type, which `getBaseTypes` has nothing for.
+    test("a class expression has no access to the protected constructor of its base class", async () => {
+      using dir = project({
+        "a.ts": `class P { protected constructor() {} x = 1; }
+export const C1 = class extends P { static make() { return new P(); } };
+export const C2 = class Named extends P { f = new P(); g = () => new P(); static { new P(); } };
+// A class declaration inside a class expression has base types.
+export const C3 = class extends P { m() { class I extends P { k() { return new P(); } } return I; } };
+export class D1 extends P { m() { return class { k() { return new P(); } }; } }
+// The instance type of a class expression has base types.
+const E = class extends P {};
+export class D2 extends E { m() { return new P(); } }
+// Inside the class that declares the constructor.
+class Q { protected constructor() {} static f() { return class extends Q { k() { return new Q(); } }; } }
+// A constructor that is not accessible constructs the error type.
+export const made: string = C1.make();
+export const kept: string = new D2().m();
+export { Q };
+`,
+        "b.ts": `class P { protected constructor() {} }
+export default class extends P { static make() { return new P(); } }
+`,
+        "c.ts": `class P { protected constructor() {} }
+export default (class extends P { static make() { return new P(); } });
+`,
+        "d.ts": `class P { private protected constructor() {} }
+abstract class A { protected constructor() {} }
+export class D extends P { static m() { return new P(); } }
+export const E = class extends P { static m() { return new P(); } };
+export class F extends A { static m() { return new A(); } }
+export const G = class extends A { static m() { return new A(); } };
+`,
+      });
+      const { stdout, exitCode } = await check(dir);
+      expect(stdout).toMatchInlineSnapshot(`
+        "a.ts(2,60): error TS2674: Constructor of class 'P' is protected and only accessible within the class declaration.
+        a.ts(3,47): error TS2674: Constructor of class 'P' is protected and only accessible within the class declaration.
+        a.ts(3,66): error TS2674: Constructor of class 'P' is protected and only accessible within the class declaration.
+        a.ts(3,84): error TS2674: Constructor of class 'P' is protected and only accessible within the class declaration.
+        a.ts(6,63): error TS2674: Constructor of class 'P' is protected and only accessible within the class declaration.
+        a.ts(14,29): error TS2674: Constructor of class 'P' is protected and only accessible within the class declaration.
+        c.ts(2,58): error TS2674: Constructor of class 'P' is protected and only accessible within the class declaration.
+        d.ts(1,19): error TS1028: Accessibility modifier already seen.
+        d.ts(3,24): error TS2675: Cannot extend a class 'P'. Class constructor is marked as private.
+        d.ts(4,32): error TS2675: Cannot extend a class 'P'. Class constructor is marked as private.
+        d.ts(4,56): error TS2673: Constructor of class 'P' is private and only accessible within the class declaration.
+        d.ts(4,56): error TS2674: Constructor of class 'P' is protected and only accessible within the class declaration.
+        d.ts(5,48): error TS2511: Cannot create an instance of an abstract class.
+        d.ts(6,56): error TS2674: Constructor of class 'A' is protected and only accessible within the class declaration."
+      `);
+      expect(exitCode).toBe(1);
+    });
+
+    // `checkClassExpression` requests the base types. In a `with` statement `getTypeOfNode` is the error type.
+    test("a `new` of a protected constructor in the base expression of a class, and in a `with` statement", async () => {
+      using dir = project({
+        "a.ts": `class P { protected constructor() {} }
+declare function id<T>(x: T, y: unknown): T;
+export const H = class extends id(P, new P()) {};
+export class H2 extends id(P, new P()) {}
+`,
+        "b.ts": `class P { protected constructor() {} x = 1; }
+class Q { q = 1 }
+declare function id<T>(x: T, y: unknown): T;
+declare const o: object;
+with (o) {
+  var D = (() => { class D1 extends P { static m() { return new P(); } } return D1; })();
+  var H = class extends id(Q, new P()) {};
+}
+export const d: string = D.m();
+export const h: string = new H().q;
+`,
+      });
+      const { stdout, exitCode } = await check(dir);
+      expect(stdout).toMatchInlineSnapshot(`
+        "a.ts(3,18): error TS2506: 'H' is referenced directly or indirectly in its own base expression.
+        a.ts(3,38): error TS2674: Constructor of class 'P' is protected and only accessible within the class declaration.
+        a.ts(4,14): error TS2310: Type 'H2' recursively references itself as a base type.
+        a.ts(4,14): error TS2506: 'H2' is referenced directly or indirectly in its own base expression.
+        a.ts(4,31): error TS2674: Constructor of class 'P' is protected and only accessible within the class declaration.
+        b.ts(5,1): error TS1101: 'with' statements are not allowed in strict mode.
+        b.ts(5,1): error TS2410: The 'with' statement is not supported. All symbols in a 'with' block will have type 'any'.
+        b.ts(6,61): error TS2674: Constructor of class 'P' is protected and only accessible within the class declaration.
+        b.ts(7,31): error TS2674: Constructor of class 'P' is protected and only accessible within the class declaration.
+        b.ts(10,14): error TS2322: Type 'number' is not assignable to type 'string'."
+      `);
+      expect(exitCode).toBe(1);
+    });
+
+    // `typeHasProtectedAccessibleBase` compares the symbol of a first base type of any kind.
+    test("a class has access to a protected constructor if its base type is the constructor type of that class", async () => {
+      using dir = project({
+        "a.ts": `class P { protected constructor() {} x = 1; }
+declare const K: new () => typeof P;
+export class W extends K { f() { return new P(); } }
+export class X extends K {}
+export class Y extends X { f() { return new P(); } }
+class G<T> { protected constructor() {} t!: T }
+declare const KG: new () => typeof G;
+export class WG extends KG { f() { return new G<string>(); } }
+// The constructor type of a class in a generic function is instantiated.
+export function generic<T>() {
+  class L { protected constructor() {} t!: T }
+  const K: new () => typeof L = null!;
+  class W extends K { f() { return new L(); } }
+  return W;
+}
+class N { protected constructor() {} }
+namespace N { export const x = 1; }
+declare const KN: new () => typeof N;
+export class WN extends KN { f() { return new N(); } }
+// A constructor type has no base types.
+class P2 extends P { constructor() { super(); } }
+declare const K2: new () => typeof P2;
+export class W2 extends K2 { f() { return new P(); } }
+// In an intersection only the declared types of classes and interfaces count.
+interface I { i: number }
+declare const KI: new () => typeof P & I;
+export class WI extends KI { f() { return new P(); } }
+// An instantiation expression has a symbol of its own.
+declare const KS: new () => typeof G<string>;
+export class WS extends KS { f() { return new G<string>(); } }
+export const kept: string = new W().f();
+`,
+      });
+      const { stdout, exitCode } = await check(dir);
+      expect(stdout).toMatchInlineSnapshot(`
+        "a.ts(23,43): error TS2674: Constructor of class 'P' is protected and only accessible within the class declaration.
+        a.ts(27,43): error TS2674: Constructor of class 'P' is protected and only accessible within the class declaration.
+        a.ts(30,43): error TS2674: Constructor of class 'G<T>' is protected and only accessible within the class declaration.
+        a.ts(31,14): error TS2322: Type 'P' is not assignable to type 'string'."
+      `);
+      expect(exitCode).toBe(1);
+    });
+
+    // Of an intersection, `typeHasProtectedAccessibleBase` walks the classes and interfaces that `findMixins` keeps.
+    test("a base type that is an intersection gives access to a protected constructor through its classes and interfaces", async () => {
+      using dir = project({
+        "a.ts": `class P { protected constructor() {} }
+interface I { i: number }
+export class Q<U> extends P {
+  u!: U;
+  m() {
+    const K: new () => Q<U> & I = null!;
+    class W extends K { f() { return new P(); } }
+    return W;
+  }
+}
+export function outer<T>(t: T) {
+  class L extends P { t = t; }
+  const K: new () => L & I = null!;
+  class W extends K { f() { return new P(); } }
+  return W;
+}
+// An instantiation of a generic class isn't its declared type.
+declare const KQ: new () => Q<string> & I;
+export class WQ extends KQ { f() { return new P(); } }
+// A mixin constructor next to another constructor type doesn't count.
+class M { protected constructor() {} }
+interface M { new (...args: any[]): object }
+interface J { new (x: number): object }
+declare const KM: new () => M & J;
+export class WM extends KM { f() { return new M(); } }
+declare const KM2: new () => M & I;
+export class WM2 extends KM2 { f() { return new M(); } }
+`,
+        "b.ts": `export {};
+class P { protected constructor() {} }
+declare global { interface Array<T> extends P {} }
+declare const KT: new () => [number];
+export class T extends KT { f() { return new P(); } }
+declare const KU: new () => readonly [number];
+export class U extends KU { f() { return new P(); } }
+`,
+      });
+      const { stdout, exitCode } = await check(dir);
+      expect(stdout).toMatchInlineSnapshot(`
+        "a.ts(19,43): error TS2674: Constructor of class 'P' is protected and only accessible within the class declaration.
+        a.ts(25,43): error TS2674: Constructor of class 'M' is protected and only accessible within the class declaration.
+        b.ts(7,42): error TS2674: Constructor of class 'P' is protected and only accessible within the class declaration."
+      `);
+      expect(exitCode).toBe(1);
+    });
+
+    // tsc has no limit on the base classes that it walks, nor on the default constructors that it follows.
+    test("a protected constructor that is 70 base classes away", async () => {
+      const classes = Array.from({ length: 69 }, (_, i) => `class C${i + 1} extends C${i} {}`);
+      using dir = project({
+        "a.ts": `class P { protected constructor() {} }
+class C0 extends P {}
+${classes.join("\n")}
+export class Z extends C69 { m() { return new P(); } }
+export const made = [new C62(), new C63(), new C69()];
+`,
+      });
+      const { stdout, exitCode } = await check(dir);
+      expect(stdout).toMatchInlineSnapshot(`
+        "a.ts(73,22): error TS2674: Constructor of class 'P' is protected and only accessible within the class declaration.
+        a.ts(73,33): error TS2674: Constructor of class 'P' is protected and only accessible within the class declaration.
+        a.ts(73,44): error TS2674: Constructor of class 'P' is protected and only accessible within the class declaration."
+      `);
+      expect(exitCode).toBe(1);
+    });
+
+    // tsc walks a class again for each path of base types that leads to it: 2 ** 30 paths here, which takes it 30 seconds.
+    test("a protected constructor under 30 levels of base types that intersect the same two classes", async () => {
+      const levels = Array.from({ length: 30 }, (_, i) => [
+        `declare const K${i + 1}: new () => C${i} & D${i};`,
+        `class C${i + 1} extends K${i + 1} {}`,
+        `class D${i + 1} extends K${i + 1} {}`,
+      ]);
+      using dir = project({
+        "a.ts": `class P { protected constructor() {} }
+class C0 { c = 1 }
+class D0 { d = 1 }
+${levels.flat().join("\n")}
+export class Z extends C30 { m() { return new P(); } }
+`,
+      });
+      const { stdout, exitCode } = await check(dir, [], {}, 30_000);
+      expect(stdout).toMatchInlineSnapshot(
+        `"a.ts(94,43): error TS2674: Constructor of class 'P' is protected and only accessible within the class declaration."`,
+      );
+      expect(exitCode).toBe(1);
+    });
+
     test("reports TS2540 on a write to an export defined with `Object.defineProperty`", async () => {
       using dir = project({
         "tsconfig.json": `{"compilerOptions": {"strict": true, "noEmit": true, "target": "esnext", "module": "esnext", "moduleResolution": "bundler", "lib": ["esnext"], "types": [], "skipLibCheck": true, "allowJs": true, "checkJs": true}}`,

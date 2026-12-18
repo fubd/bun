@@ -5959,7 +5959,12 @@ impl<'p, 's> Checker<'p, 's> {
     }
 
     /// `getTupleBaseType`
-    fn tuple_base_type(&mut self, elems: &[TypeId], flags: &[ElemFlags], readonly: bool) -> TypeId {
+    pub(super) fn tuple_base_type(
+        &mut self,
+        elems: &[TypeId],
+        flags: &[ElemFlags],
+        readonly: bool,
+    ) -> TypeId {
         let element = self.tuple_element_union(elems, flags);
         self.array_as(element, readonly, FirstRequest::NONE)
     }
@@ -6006,7 +6011,7 @@ impl<'p, 's> Checker<'p, 's> {
 
     /// `findMixins`: the construct signatures of each member of an intersection, and which members
     /// are mixin constructors whose signatures are dropped.
-    fn find_mixins(
+    pub(super) fn find_mixins(
         &mut self,
         parts: &[TypeId],
     ) -> (SmallVec<[List<'p, SigId>; 4]>, SmallVec<[bool; 8]>) {
